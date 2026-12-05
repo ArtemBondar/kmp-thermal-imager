@@ -116,12 +116,13 @@ private final class ViewerModel: ObservableObject {
         presentation = nil
         status = "Requesting camera access…"
         CameraCapture.requestPermission { [weak self] granted in
-            guard let self else { return }
-            guard granted else { DispatchQueue.main.async {
-                guard self.runID == token else { return }
-                self.starting = false; self.runID = nil; self.status = "Camera access denied or restricted."
-            }; return }
-            self.controlQueue.async {
+            DispatchQueue.main.async {
+                guard let self, self.runID == token else { return }
+                guard granted else {
+                    self.starting = false; self.runID = nil; self.status = "Camera access denied or restricted."
+                    return
+                }
+                self.controlQueue.async {
                 let capture = CameraCapture(callbackQueue: self.frameQueue, onFrame: { [weak self] frame in
                     guard let self else { return }
                     guard let image = self.renderer.render(frame, palette: self.activePalette) else {
@@ -146,6 +147,7 @@ private final class ViewerModel: ObservableObject {
                     guard self.runID == token else { return }
                     self.starting = false; self.runID = nil; self.status = String(describing: error)
                 } }
+                }
             }
         }
     }
