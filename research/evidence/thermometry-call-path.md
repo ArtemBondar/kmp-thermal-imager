@@ -13,7 +13,7 @@ Static inspection of `lib/arm64-v8a/libUVCCamera.so` from the reference APK. APK
 
 ## Remaining evidence needed
 
-Complete the Java/JNI dispatch and trace how preview input populates the callback buffer, then compare results with controlled reference temperatures and calibration state. The static selection path below links this VID/PID to the `0x3e8` branch, but it has not been observed at runtime or validated against physical reference temperatures. Candidate sensor codes must remain uncalibrated and must not be presented as temperatures.
+Complete the Java/JNI dispatch and verify the static buffer path at runtime, then compare results with controlled reference temperatures and calibration state. The static selection path below links this VID/PID to the `0x3e8` branch, but it has not been observed at runtime or validated against physical reference temperatures. Candidate sensor codes must remain uncalibrated and must not be presented as temperatures.
 
 ## Device-specific static trace
 
@@ -27,6 +27,16 @@ These observations do not establish measurement accuracy, calibration, input uni
 
 ## Callback buffer boundary
 
-In `UVCPreviewIR::do_preview`, instructions `0x5d5c8`–`0x5d5d8` assign object field `0x1a0` to the pointer at field `0x198` plus the product of two signed fields at offsets `0xf8` and `0xfc`. `UVCPreviewIR::do_temperature` subsequently passes field `0x1a0` to `FrameImage::do_temperature_callback` at `0x62e78`–`0x62e84`. The source buffer, field units and any transformations before that point remain unverified; the offset arithmetic alone does not establish a plane layout or byte order.
+In `UVCPreviewIR::do_preview`, instructions `0x5d5c8`–`0x5d5d8` assign object field `0x1a0` to the pointer at field `0x198` plus the product of two signed fields at offsets `0xf8` and `0xfc`. `UVCPreviewIR::do_temperature` subsequently passes field `0x1a0` to `FrameImage::do_temperature_callback` at `0x62e78`–`0x62e84`. The offset arithmetic alone does not establish a plane layout or byte order; the conditional input path is traced below.
 
-`UVCPreviewIR::prepare_preview` allocates the field `0x198` buffer at `0x5d108`–`0x5d148`, using twice the product of fields `0xf8` and `0xfc`. Thus the callback pointer is derived from an allocated preview buffer rather than directly identified as a USB transfer buffer. The code populating that allocation and any preceding transformations remain to be traced.
+`UVCPreviewIR::prepare_preview` allocates the field `0x198` buffer at `0x5d108`–`0x5d148`, using twice the product of fields `0xf8` and `0xfc`. Thus the callback pointer is derived from an allocated preview buffer rather than directly identified as a USB transfer buffer. The conditional code populating that allocation is traced below; the upstream payload and runtime state remain unverified.
+
+## Static input-buffer trace
+
+In this ARM64 build, `UVCPreviewIR::uvc_preview_frame_callback` conditionally copies `2 × P` bytes from its supplied input pointer into the buffer at object field `0x190`, and copies `P` bytes from input offset `P` into field `0x1c8` (`0x5f684`–`0x5f6bc`), where `P` is the product of the integer fields at offsets `0xf8` and `0xfc`. The source intervals overlap. `prepare_preview` allocates `P` bytes for field `0x1c8` (`0x5d284`–`0x5d298`). These observations describe the callback input; they do not establish that it is an unmodified USB payload.
+
+Under the relevant preview-state conditions, the non-`0x44c` path reads 16-bit elements from field `0x1c8` in reverse index order and writes them into the second half of the preview allocation (`0x5d728`–`0x5d85c`). The loop processes the product of the width field and half the height field for positive dimensions. This path includes the statically selected `0x3e8` device type, but execution on the physical device remains unverified. The temperature callback receives the second-half pointer, as described above; further conditional preview processing and thread timing still need runtime verification.
+
+The `0x3e8` conversion path uses ARM64 `ldrh` instructions to read its samples (`0x6841c`–`0x6843c`, `0x684b4`). This little-endian ARM64 library interprets each loaded pair as a little-endian 16-bit value. This does not establish the byte order or semantics of the AVFoundation recording: its delivery path and any byte permutations have not been shown equivalent to the reference app's callback. Neither this static observation nor the candidate conversion establishes calibration or measurement accuracy.
+
+To inspect these instructions, extract `lib/arm64-v8a/libUVCCamera.so` from the reference APK and run `xcrun llvm-objdump -d --demangle` on it; verify the hashes at the beginning of this document first. The reference binary and disassembly remain local and must not be committed.
