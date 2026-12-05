@@ -1,0 +1,30 @@
+# ARM64 thermometry call-path investigation
+
+## Scope and provenance
+
+Static inspection of `lib/arm64-v8a/libUVCCamera.so` from the reference APK. APK SHA-256: `383f16c04406e5c7b5bf2d73c32774c49729f61bceb77ba63d4de9c580fb99d1`. Extracted library SHA-256: `2aad36e17223e8f8a424d210a3771918603ed198330736e71aafc4dd5e1286aa`. Offsets below apply to this library build only. `scripts/inspect_apk_thermometry.sh /path/to/InfraredThermalImager.apk` reproduces the symbol and direct-reference inventory on macOS with Xcode command-line tools. It extracts the library to a temporary directory and removes it on exit.
+
+## Observations
+
+- `UVCPreviewIR::do_temperature_callback` at `0x62ea4` has a conditional path to `FrameImage::do_temperature_callback` at `0x68290`. Both inspect integer state against `0x3e8` and `0x44c`; their runtime execution still requires verification. The static VID/PID mapping is traced below.
+- In the `0x44c` branch, `FrameImage::do_temperature_callback` invokes the imported `thermometrySearch` at `0x6831c`, under an additional state condition. The APK also contains `lib/arm64-v8a/libthermometry.so`; the import alone does not establish the runtime implementation, input layout, calibration, or resulting units.
+- `FrameImage::adValueArray2FloatTempArray` at `0x689e0` is a distinct exported method. Its instructions at `0x68a4c`–`0x68aa4` average four 16-bit values, multiply by `0.015625`, add approximately `-273.15`, and add a floating-point field loaded from object offset `0x150658`. The field is written by `FrameImage::setTempCorrection(float)`; its actual value and calibration validity are unknown. This observation concerns that local computation, not a validated conversion for the connected camera or all pixels.
+- `adValue2TempData_TINYC` is exported at `0x6f8e8`. A direct textual search of this library's disassembly did not find a call to that symbol or to `adValueArray2FloatTempArray`. This cannot rule out indirect calls, other libraries, inlining, or runtime symbol lookup.
+
+## Remaining evidence needed
+
+Complete the Java/JNI dispatch and trace how preview input populates the callback buffer, then compare results with controlled reference temperatures and calibration state. The static selection path below links this VID/PID to the `0x3e8` branch, but it has not been observed at runtime or validated against physical reference temperatures. Candidate sensor codes must remain uncalibrated and must not be presented as temperatures.
+
+## Device-specific static trace
+
+- `UVCCamera::connect` compares its first two integer arguments with VID `0x0bda` and PID `0x5840` at `0x54584`–`0x545a8`, then assigns native device type `0x3e8` at `0x545ac`. On the construction path it passes that value to `FrameImage` and `UVCPreviewIR` constructors (`0x54708`–`0x54730`); it also passes the stored value to their setters (`0x547f4`–`0x54810`). This is static evidence for the reference app's selection, not proof of what executed on the physical camera.
+- `FrameImage::do_temperature_callback` branches to `0x683a8` for `0x3e8`, while the `thermometrySearch` call at `0x6831c` belongs to the distinct `0x44c` branch. Do not assume the latter processes this device.
+- In the `0x3e8` branch, `0x6841c`–`0x68470` compute a four-sample center value with the same scale, offset and correction described above. The loop at `0x684b4`–`0x684f8` reads 16-bit values and applies those operations to each; interpreting input byte order or equating it with the AVFoundation plane still requires tracing the supplied buffer.
+- The field at `0x150658` is written by `FrameImage::setTempCorrection(float)` (`0x6745c`–`0x67464`). `UVCPreviewIR::setAdjustedValue` forwards its float there (`0x60bec`–`0x60bfc`), and `UVCCamera::setAdjustedValue` forwards to that method. In Java, `PreviewFragment$9` reads the float preference `setting_correction` with default `0.0` and passes it to the camera handler (`classes.dex` `0x38c8d4`–`0x38c8ee`). This is a candidate setting source; the full JNI and message dispatch, other writes, and actual runtime value remain to be verified.
+- The extracted ARM64 `libthermometry.so` has SHA-256 `c376d590c683238a006017fa1ca799d675173068188393653467602fce421955` and defines `thermometrySearch` at `0x1bf0`. Its presence does not prove dynamic resolution or applicability to the `0x3e8` branch.
+
+These observations do not establish measurement accuracy, calibration, input units, or that AVFoundation preserves the APK's input bytes. They must not be used to display temperatures until independently validated.
+
+## Callback buffer boundary
+
+In `UVCPreviewIR::do_preview`, instructions `0x5d5c8`–`0x5d5d8` assign object field `0x1a0` to the pointer at field `0x198` plus the product of two signed fields at offsets `0xf8` and `0xfc`. `UVCPreviewIR::do_temperature` subsequently passes field `0x1a0` to `FrameImage::do_temperature_callback` at `0x62e78`–`0x62e84`. The source buffer, field units and any transformations before that point remain unverified; the offset arithmetic alone does not establish a plane layout or byte order.
