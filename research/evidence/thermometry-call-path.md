@@ -28,3 +28,5 @@ These observations do not establish measurement accuracy, calibration, input uni
 ## Callback buffer boundary
 
 In `UVCPreviewIR::do_preview`, instructions `0x5d5c8`–`0x5d5d8` assign object field `0x1a0` to the pointer at field `0x198` plus the product of two signed fields at offsets `0xf8` and `0xfc`. `UVCPreviewIR::do_temperature` subsequently passes field `0x1a0` to `FrameImage::do_temperature_callback` at `0x62e78`–`0x62e84`. The source buffer, field units and any transformations before that point remain unverified; the offset arithmetic alone does not establish a plane layout or byte order.
+
+`UVCPreviewIR::prepare_preview` allocates the field `0x198` buffer at `0x5d108`–`0x5d148`, using twice the product of fields `0xf8` and `0xfc`. Thus the callback pointer is derived from an allocated preview buffer rather than directly identified as a USB transfer buffer. The code populating that allocation and any preceding transformations remain to be traced.
