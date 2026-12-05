@@ -13,7 +13,7 @@ Static inspection of `lib/arm64-v8a/libUVCCamera.so` from the reference APK. APK
 
 ## Remaining evidence needed
 
-Trace initialization and callback selection from the Java/JNI entry points through to the connected device, inspect `libthermometry.so` and the origin of the instance field, then compare results with controlled reference temperatures and calibration state. The static selection path below links this VID/PID to the `0x3e8` branch, but it has not been observed at runtime or validated against physical reference temperatures. Candidate sensor codes must remain uncalibrated and must not be presented as temperatures.
+Complete the Java/JNI dispatch and trace how preview input populates the callback buffer, then compare results with controlled reference temperatures and calibration state. The static selection path below links this VID/PID to the `0x3e8` branch, but it has not been observed at runtime or validated against physical reference temperatures. Candidate sensor codes must remain uncalibrated and must not be presented as temperatures.
 
 ## Device-specific static trace
 
@@ -24,3 +24,7 @@ Trace initialization and callback selection from the Java/JNI entry points throu
 - The extracted ARM64 `libthermometry.so` has SHA-256 `c376d590c683238a006017fa1ca799d675173068188393653467602fce421955` and defines `thermometrySearch` at `0x1bf0`. Its presence does not prove dynamic resolution or applicability to the `0x3e8` branch.
 
 These observations do not establish measurement accuracy, calibration, input units, or that AVFoundation preserves the APK's input bytes. They must not be used to display temperatures until independently validated.
+
+## Callback buffer boundary
+
+In `UVCPreviewIR::do_preview`, instructions `0x5d5c8`–`0x5d5d8` assign object field `0x1a0` to the pointer at field `0x198` plus the product of two signed fields at offsets `0xf8` and `0xfc`. `UVCPreviewIR::do_temperature` subsequently passes field `0x1a0` to `FrameImage::do_temperature_callback` at `0x62e78`–`0x62e84`. The source buffer, field units and any transformations before that point remain unverified; the offset arithmetic alone does not establish a plane layout or byte order.

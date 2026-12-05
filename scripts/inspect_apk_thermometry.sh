@@ -19,4 +19,4 @@ shasum -a 256 "$1" "$tmp_dir/libUVCCamera.so"
 printf '\n%s\n' 'Relevant dynamic symbols:'
 xcrun llvm-nm -D "$tmp_dir/libUVCCamera.so" | grep -E 'adValueArray2FloatTempArray|do_temperature_callback|thermometrySearch|adValue2TempData_TINYC' || true
 printf '\n%s\n' 'Disassembly references (indirect calls may not be identifiable):'
-xcrun llvm-objdump -d --demangle "$tmp_dir/libUVCCamera.so" | grep -E '^[[:xdigit:]]+ <(FrameImage::do_temperature_callback|FrameImage::adValueArray2FloatTempArray|UVCPreviewIR::do_temperature_callback|adValue2TempData_TINYC)|<thermometrySearch@plt>|<FrameImage::do_temperature_callback.*@plt>' || true
+xcrun llvm-objdump -d --demangle "$tmp_dir/libUVCCamera.so" | grep -E '^[[:xdigit:]]+ <(FrameImage::do_temperature_callback|FrameImage::adValueArray2FloatTempArray|UVCPreviewIR::do_temperature_callback|adValue2TempData_TINYC)|<thermometrySearch@plt>|<_ZN10FrameImage23do_temperature_callback.*@plt>|<_ZN10FrameImage17setTempCorrection.*@plt>' || true
