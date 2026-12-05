@@ -7,7 +7,8 @@ if [ ! -d "$framework" ]; then
     printf '%s\n' 'Missing macOS debug framework. Run ./gradlew :shared:linkDebugFrameworkMacosArm64 first.' >&2
     exit 1
 fi
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+cp "$root/appleApp/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 module_cache=$(mktemp -d "${TMPDIR:-/tmp}/thermal-viewer-module-cache.XXXXXX")
 trap 'rm -rf "$module_cache"' EXIT
 ditto "$framework" "$app/Contents/Frameworks/ThermalShared.framework"
@@ -18,6 +19,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ThermalViewer</string>
 <key>CFBundleIdentifier</key><string>org.example.ThermalViewer</string>
 <key>CFBundleName</key><string>Thermal Viewer</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSCameraUsageDescription</key><string>Capture frames from the selected camera for inspection.</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
