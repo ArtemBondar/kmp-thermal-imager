@@ -188,6 +188,7 @@ private struct ThermalViewer: App {
                 Spacer()
                 Text("Candidate codes have no established units and are not temperatures.").font(.caption)
             }.padding().frame(minWidth: 700, minHeight: 400)
+                .onDisappear { model.stop() }
         }
     }
 }
