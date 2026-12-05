@@ -25,3 +25,15 @@ replay_pid*
 
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
+# Proprietary inputs and potentially identifying hardware captures
+/research/input/*
+/research/captures/*
+!/research/input/.gitkeep
+!/research/captures/.gitkeep
+.build/
+.gradle/
+build/
+__pycache__/
+
+# The Gradle wrapper is required for reproducible builds.
+!gradle/wrapper/gradle-wrapper.jar
