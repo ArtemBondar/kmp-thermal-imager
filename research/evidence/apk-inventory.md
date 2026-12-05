@@ -1,0 +1,17 @@
+# Reference APK inventory
+
+The supplied APK was independently inventoried on 2026-12-04. SHA-256 `383f16c04406e5c7b5bf2d73c32774c49729f61bceb77ba63d4de9c580fb99d1` matches the specification; the ZIP contains 1,370 file entries. Android build-tools 36.0.0 `aapt` reports package `com.dyt.wcc.neutral`, version 3.05.10 (code 612), min SDK 26 and target SDK 34. Its manifest declares a USB-device-attached intent and metadata resource. This is app packaging evidence, not identification of the connected camera.
+
+The archive contains `classes.dex`, `classes2.dex` and ARM64 libraries including `libUVCCamera.so`, `libuvc.so`, `libusb100.so` and `libthermometry.so`. Their presence and named symbols are evidence of code paths, not proof that the actual device uses them. Ten `assets/1.dat`–`10.dat` entries are 768 bytes each; their meanings are unverified.
+
+`dexdump` from build-tools 36.0.0 supplies reproducible Dalvik disassembly. In `classes.dex`, method `AbstractUVCCameraHandler$CameraThread.handleStartPreview` at DEX file offset `0x3565ac` passes width and half of height to the measurement view (`0x3565e6`–`0x3565f2`) and passes full width and height to `UVCCamera.setPreviewSize` (`0x356614`–`0x356632`). This is a clue that merits tracing, not a proven raw payload layout; no assumption about image/data halves is warranted. In `classes2.dex`, `UVCCamera.setPreviewSize` at `0x17edd0` passes its parameters to `nativeSetPreviewSize` at `0x17ee14`. Native declarations also include separate frame and temperature callbacks and Tiny1C-named settings. Names and Java signatures do not establish units, device applicability, command bytes, or formula.
+
+Run `scripts/inspect_apk.sh APK ANDROID_BUILD_TOOLS_DIR research/captures/apk` to regenerate local inventory, badging, manifest tree and DEX disassemblies. Extracted code and outputs are private and ignored. `jadx` and `apktool` were not found on PATH; DEX disassembly is not full decompilation. Next trace device-selection branches, JNI registration, native transfers and conversion; compare with physical captures before enabling device behavior.
+
+The owner-reported `0bda:5840` matches the manifest USB filter and the DEX device-type branch; see [protocol evidence](../protocol/device-protocol.md) for exact offsets and limits.
+
+## Temperature callback startup trace
+
+Static DEX inspection narrows the Android startup chain without establishing the native calculation. In `classes.dex`, the non-`VISIBLE` branch in `PreviewFragment` calls `startPreview` at `0x394bc8`, followed by `startTemperaturing` at `0x394bd2`. The target VID/PID is classified as `TINY1C_256` elsewhere, but runtime execution and the actual enum instance at this call site have not been observed. `AbstractUVCCameraHandler.startTemperaturing` (`0x358788`) posts message 10; `CameraThread.handleStartTemperaturing` (`0x35692c`) invokes `UVCCamera.startTemp` at `0x35694c`. In `classes2.dex`, `UVCCamera.startTemp` (`0x17f208`) conditionally invokes `nativeStartStopTemp` with argument 1 at `0x17f226`. The preview setup also registers the view's temperature callback at `0x35672e`.
+
+These observations identify entry points and ordering in app code. They do not prove which native branch processes this device, what USB operations occur, what values reach the callback, or how calibration works. The message dispatch and JNI-to-native continuation require further tracing. Inspect the locally generated DEX dumps with `scripts/inspect_apk.sh`; offsets above refer to the dumped DEX files, not live device observations.
