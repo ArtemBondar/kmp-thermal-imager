@@ -133,7 +133,8 @@ int main(int argc, char **argv) {
     libusb_free_device_list(list, 1);
     if (!matches) { fprintf(stderr, "No matching USB device found.\n"); libusb_exit(usb); return 1; }
     if (argc > 1 && matches != 1) { fprintf(stderr, "Capture requires exactly one matching USB device; found %d.\n", matches); libusb_exit(usb); return 1; }
-    uvc_context_t *ctx = NULL; uvc_error_t urc = uvc_init(&ctx, usb);
+    /* A libuvc-owned context supplies the event loop needed for streaming. */
+    uvc_context_t *ctx = NULL; uvc_error_t urc = uvc_init(&ctx, NULL);
     if (urc < 0) { fprintf(stderr, "libuvc init: %s\n", uvc_strerror(urc)); libusb_exit(usb); return 1; }
     uvc_device_t **devices = NULL; urc = uvc_find_devices(ctx, &devices, VID, PID, NULL);
     int result = 0, opened = 0;
