@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreImage
 import CoreVideo
@@ -36,6 +37,12 @@ private final class FramePresentation {
               frame.bytes.count >= frame.bytesPerRow * height else { return nil }
         guard let normalized = packFrameBytes(frame.bytes, width: width, height: height,
                                               bytesPerRow: frame.bytesPerRow, pixelFormat: frame.pixelFormat) else { return nil }
+        return renderPacked(normalized, palette: palette)
+    }
+
+    func renderPacked(_ normalized: Data, palette: PaletteChoice) -> Presentation? {
+        let width = 256, height = 384, rowBytes = width * 2
+        guard normalized.count == rowBytes * height else { return nil }
         let packed = KotlinByteArray(size: Int32(normalized.count))
         for (index, byte) in normalized.enumerated() {
             packed.set(index: Int32(index), value: Int8(bitPattern: byte))
@@ -85,6 +92,17 @@ private final class FramePresentation {
     }
 }
 
+private enum ReplayError: LocalizedError {
+    case invalidSize, truncated, render
+    var errorDescription: String? {
+        switch self {
+        case .invalidSize: return "The file must contain one or more complete fixed-size frames."
+        case .truncated: return "The recording ended before a complete frame could be read."
+        case .render: return "The frame could not be rendered."
+        }
+    }
+}
+
 private final class ViewerModel: ObservableObject {
     @Published var devices: [AVCaptureDevice] = []
     @Published var selectedID = ""
@@ -101,6 +119,83 @@ private final class ViewerModel: ObservableObject {
     }
     private var activePalette: PaletteChoice = .grayscale
     private var capture: CameraCapture?
+    private let replayFrameBytes = 256 * 384 * 2
+
+    func openReplay() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a headerless recording of concatenated 256 × 384 UYVY frames."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        stop()
+        let token = UUID()
+        runID = token
+        starting = true
+        presentation = nil
+        status = "Opening recording…"
+        frameQueue.async {
+            do {
+                let handle = try FileHandle(forReadingFrom: url)
+                let size: UInt64
+                do {
+                    size = try handle.seekToEnd()
+                    try handle.seek(toOffset: 0)
+                    guard size > 0, size % UInt64(self.replayFrameBytes) == 0 else {
+                        throw ReplayError.invalidSize
+                    }
+                } catch {
+                    try? handle.close()
+                    throw error
+                }
+                let count = size / UInt64(self.replayFrameBytes)
+                DispatchQueue.main.async {
+                    guard self.runID == token else { try? handle.close(); return }
+                    self.starting = false
+                    self.running = true
+                    self.replayNext(handle: handle, token: token, index: 0, count: count)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard self.runID == token else { return }
+                    self.stop(); self.status = "Could not open recording: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func replayNext(handle: FileHandle, token: UUID, index: UInt64, count: UInt64) {
+        guard runID == token else { try? handle.close(); return }
+        frameQueue.async {
+            do {
+                var data = Data()
+                while data.count < self.replayFrameBytes {
+                    guard let chunk = try handle.read(upToCount: self.replayFrameBytes - data.count), !chunk.isEmpty else {
+                        throw ReplayError.truncated
+                    }
+                    data.append(chunk)
+                }
+                guard let image = self.renderer.renderPacked(data, palette: self.activePalette) else { throw ReplayError.render }
+                DispatchQueue.main.async {
+                    guard self.runID == token else { try? handle.close(); return }
+                    self.presentation = image
+                    self.status = "Replay frame \(index + 1) of \(count) · up to 25 fps (no recorded timing)"
+                    if index + 1 == count {
+                        try? handle.close(); self.runID = nil; self.running = false
+                        self.status = "Replay finished · \(count) frames"
+                    } else {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 25.0) {
+                            self.replayNext(handle: handle, token: token, index: index + 1, count: count)
+                        }
+                    }
+                }
+            } catch {
+                try? handle.close()
+                DispatchQueue.main.async {
+                    guard self.runID == token else { return }
+                    self.stop(); self.status = "Replay failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
 
     init() { refresh() }
     func refresh() {
@@ -171,9 +266,10 @@ private struct ThermalViewer: App {
                         ForEach(model.devices, id: \.uniqueID) { device in Text(device.localizedName).tag(device.uniqueID) }
                     }.disabled(model.running || model.starting)
                     Button("Refresh") { model.refresh() }.disabled(model.running || model.starting)
-                    if model.running { Button("Stop") { model.stop() } }
+                    if model.running || model.starting { Button("Stop") { model.stop() } }
                     else { Button("Start") { model.start() }.disabled(model.selectedID.isEmpty || model.starting) }
                 }
+                Button("Open raw recording…") { model.openReplay() }.disabled(model.running || model.starting)
                 Picker("Palette", selection: $model.palette) {
                     ForEach(PaletteChoice.allCases) { choice in Text(choice.rawValue).tag(choice) }
                 }.frame(maxWidth: 260)
