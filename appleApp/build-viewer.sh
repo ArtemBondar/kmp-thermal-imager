@@ -29,7 +29,7 @@ PLIST
 MACOSX_DEPLOYMENT_TARGET=13.0 swiftc -parse-as-library -module-cache-path "$module_cache" \
     -F "$(dirname "$framework")" -framework ThermalShared \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    "$root/appleApp/Sources/ThermalCapture/CameraCapture.swift" "$root/appleApp/Sources/ThermalCapture/FramePacking.swift" "$root/appleApp/Viewer/ThermalViewer.swift" \
+    "$root/appleApp/Sources/ThermalCapture/ReplayFile.swift" "$root/appleApp/Sources/ThermalCapture/CameraCapture.swift" "$root/appleApp/Sources/ThermalCapture/FramePacking.swift" "$root/appleApp/Viewer/ThermalViewer.swift" \
     -o "$app/Contents/MacOS/ThermalViewer"
 codesign --force --deep --sign - "$app"
 printf 'Built %s\n' "$app"
