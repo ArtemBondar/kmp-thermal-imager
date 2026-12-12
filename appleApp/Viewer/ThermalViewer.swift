@@ -93,11 +93,9 @@ private final class FramePresentation {
 }
 
 private enum ReplayError: LocalizedError {
-    case invalidSize, truncated, render
+    case render
     var errorDescription: String? {
         switch self {
-        case .invalidSize: return "The file must contain one or more complete fixed-size frames."
-        case .truncated: return "The recording ended before a complete frame could be read."
         case .render: return "The frame could not be rendered."
         }
     }
@@ -120,6 +118,8 @@ private final class ViewerModel: ObservableObject {
     private var activePalette: PaletteChoice = .grayscale
     private var capture: CameraCapture?
     private let replayFrameBytes = 256 * 384 * 2
+    private let replayFrameInterval = 1.0 / 25.0
+    private var replay: ReplayFile?
 
     func openReplay() {
         let panel = NSOpenPanel()
@@ -131,26 +131,19 @@ private final class ViewerModel: ObservableObject {
         starting = true
         presentation = nil
         status = "Opening recording…"
-        frameQueue.async {
+        // Isolate replay from live capture, including after cancellation.
+        let queue = DispatchQueue(label: "thermal.replay.\(token)")
+        let renderer = FramePresentation()
+        queue.async {
             do {
-                let handle = try FileHandle(forReadingFrom: url)
-                let size: UInt64
-                do {
-                    size = try handle.seekToEnd()
-                    try handle.seek(toOffset: 0)
-                    guard size > 0, size % UInt64(self.replayFrameBytes) == 0 else {
-                        throw ReplayError.invalidSize
-                    }
-                } catch {
-                    try? handle.close()
-                    throw error
-                }
-                let count = size / UInt64(self.replayFrameBytes)
+                let file = try ReplayFile(url: url, frameBytes: self.replayFrameBytes)
                 DispatchQueue.main.async {
-                    guard self.runID == token else { try? handle.close(); return }
+                    guard self.runID == token else { file.cancel(); return }
+                    self.replay = file
                     self.starting = false
                     self.running = true
-                    self.replayNext(handle: handle, token: token, index: 0, count: count)
+                    self.replayNext(file: file, queue: queue, renderer: renderer, token: token,
+                                    index: 0, earliestPresentation: .now())
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -161,33 +154,28 @@ private final class ViewerModel: ObservableObject {
         }
     }
 
-    private func replayNext(handle: FileHandle, token: UUID, index: UInt64, count: UInt64) {
-        guard runID == token else { try? handle.close(); return }
-        frameQueue.async {
+    private func replayNext(file: ReplayFile, queue: DispatchQueue, renderer: FramePresentation,
+                            token: UUID, index: UInt64, earliestPresentation: DispatchTime) {
+        guard runID == token else { return }
+        let choice = palette
+        queue.async {
             do {
-                var data = Data()
-                while data.count < self.replayFrameBytes {
-                    guard let chunk = try handle.read(upToCount: self.replayFrameBytes - data.count), !chunk.isEmpty else {
-                        throw ReplayError.truncated
-                    }
-                    data.append(chunk)
-                }
-                guard let image = self.renderer.renderPacked(data, palette: self.activePalette) else { throw ReplayError.render }
-                DispatchQueue.main.async {
-                    guard self.runID == token else { try? handle.close(); return }
+                guard let data = try file.next() else { return }
+                guard let image = renderer.renderPacked(data, palette: choice) else { throw ReplayError.render }
+                DispatchQueue.main.asyncAfter(deadline: earliestPresentation) {
+                    guard self.runID == token else { return }
                     self.presentation = image
-                    self.status = "Replay frame \(index + 1) of \(count) · up to 25 fps (no recorded timing)"
-                    if index + 1 == count {
-                        try? handle.close(); self.runID = nil; self.running = false
-                        self.status = "Replay finished · \(count) frames"
+                    self.status = "Replay frame \(index + 1) of \(file.frameCount) · up to 25 fps (no recorded timing)"
+                    if index + 1 == file.frameCount {
+                        self.replay = nil; self.runID = nil; self.running = false
+                        self.status = "Replay finished · \(file.frameCount) frames"
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 25.0) {
-                            self.replayNext(handle: handle, token: token, index: index + 1, count: count)
-                        }
+                        self.replayNext(file: file, queue: queue, renderer: renderer, token: token,
+                                        index: index + 1,
+                                        earliestPresentation: .now() + self.replayFrameInterval)
                     }
                 }
             } catch {
-                try? handle.close()
                 DispatchQueue.main.async {
                     guard self.runID == token else { return }
                     self.stop(); self.status = "Replay failed: \(error.localizedDescription)"
@@ -196,8 +184,8 @@ private final class ViewerModel: ObservableObject {
         }
     }
 
-
     init() { refresh() }
+
     func refresh() {
         devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices
         if !devices.contains(where: { $0.uniqueID == selectedID }) { selectedID = devices.first?.uniqueID ?? "" }
@@ -248,6 +236,7 @@ private final class ViewerModel: ObservableObject {
     }
     func stop() {
         runID = nil
+        replay?.cancel(); replay = nil
         controlQueue.async { self.capture?.stop(); self.capture = nil }
         starting = false
         running = false
